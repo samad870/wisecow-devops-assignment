@@ -1,19 +1,29 @@
-
 name: Wisecow CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check Docker Hub token
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo 'Missing repository secret DOCKERHUB_TOKEN'
+            exit 1
+          fi
+          echo 'Docker Hub token is available'
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -22,7 +32,7 @@ jobs:
         uses: docker/login-action@v3
         with:
           username: samad870
-          password: dckr_pat_OJaPJ9AyqwM-_jWcazZTvfejQso
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push image
         uses: docker/build-push-action@v6
@@ -33,4 +43,3 @@ jobs:
           tags: |
             samad870/wisecow:latest
             samad870/wisecow:${{ github.sha }}
-
