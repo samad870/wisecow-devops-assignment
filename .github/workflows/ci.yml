@@ -1,11 +1,13 @@
-name: Wisecow CI
+name: Wisecow CI/CD
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
   packages: write
+
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
@@ -28,3 +30,31 @@ jobs:
           tags: |
             ghcr.io/samad870/wisecow:latest
             ghcr.io/samad870/wisecow:${{ github.sha }}
+
+  deploy:
+    needs: build-and-push
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 15
+    concurrency:
+      group: wisecow-local-k8s-deployment
+      cancel-in-progress: false
+    steps:
+      - name: Verify Kubernetes and Docker Desktop
+        run: |
+          kubectl --context docker-desktop get nodes
+          kubectl --context docker-desktop get deployment wisecow-deployment
+      - name: Deploy exact CI image to Kubernetes
+        env:
+          IMAGE: ghcr.io/samad870/wisecow:${{ github.sha }}
+        run: |
+          kubectl --context docker-desktop set image deployment/wisecow-deployment wisecow="$IMAGE"
+          kubectl --context docker-desktop rollout status deployment/wisecow-deployment --timeout=180s
+      - name: Verify deployed image and HTTP endpoint
+        env:
+          IMAGE: ghcr.io/samad870/wisecow:${{ github.sha }}
+        run: |
+          kubectl --context docker-desktop get deployment wisecow-deployment -o wide
+          kubectl --context docker-desktop get pods -l app=wisecow
+          kubectl --context docker-desktop get service wisecow-service
+          curl --fail --silent --show-error --max-time 20 http://localhost:30499/ >/dev/null
+          echo "Wisecow HTTP test passed"
