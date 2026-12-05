@@ -66,4 +66,14 @@ CI image publication succeeded. A manual rollout of the GHCR commit image and lo
 
 ## Problem Statement 2
 
-Linux system health monitoring and HTTP application health checking scripts are separate deliverables. Their implementation and tests must be verified before final submission.
+Two Bash scripts are provided in scripts/. Run system monitoring on Linux with procps, util-linux and coreutils installed; application monitoring requires curl.
+
+```bash
+bash scripts/system_health.sh
+CPU_WARNING=0 RAM_WARNING=0 DISK_WARNING=0 INTERVAL=1 bash scripts/system_health.sh
+bash scripts/application_health.sh http://localhost:30499/
+CA_CERT=tls/tls.crt bash scripts/application_health.sh https://localhost:30443/
+bash scripts/application_health.sh http://127.0.0.1:1/
+```
+
+System monitoring reports CPU (10-second default sample), RAM, root disk usage and top processes, with configurable thresholds and console/file alerts. A lock prevents overlapping runs against the same log. The application checker reports UP for HTTP 2xx and DOWN for other final HTTP responses or connection errors, with exit status 0 or 1 respectively. TLS verification remains enabled. No email credentials are required. Runtime tests of these assignment versions remain to be verified.
