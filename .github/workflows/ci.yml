@@ -33,28 +33,40 @@ jobs:
 
   deploy:
     needs: build-and-push
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
-    concurrency:
-      group: wisecow-local-k8s-deployment
-      cancel-in-progress: false
     steps:
-      - name: Verify Kubernetes and Docker Desktop
-        run: |
-          kubectl --context docker-desktop get nodes
-          kubectl --context docker-desktop get deployment wisecow-deployment
-      - name: Deploy exact CI image to Kubernetes
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+      - name: Deploy exact image
         env:
           IMAGE: ghcr.io/samad870/wisecow:${{ github.sha }}
         run: |
-          kubectl --context docker-desktop set image deployment/wisecow-deployment wisecow="$IMAGE"
-          kubectl --context docker-desktop rollout status deployment/wisecow-deployment --timeout=180s
-      - name: Verify deployed image and HTTP endpoint
-        env:
-          IMAGE: ghcr.io/samad870/wisecow:${{ github.sha }}
+          kubectl set image -f k8s/deployment.yaml wisecow="$IMAGE" --local -o yaml | kubectl apply -f -
+          kubectl apply -f k8s/service.yaml
+          kubectl rollout status deployment/wisecow-deployment --timeout=180s
+          kubectl get pods -o wide
+      - name: Configure TLS
         run: |
-          kubectl --context docker-desktop get deployment wisecow-deployment -o wide
-          kubectl --context docker-desktop get pods -l app=wisecow
-          kubectl --context docker-desktop get service wisecow-service
-          curl --fail --silent --show-error --max-time 20 http://localhost:30499/ >/dev/null
-          echo "Wisecow HTTP test passed"
+          mkdir -p tls
+          openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout tls/tls.key -out tls/tls.crt -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          kubectl create secret tls wisecow-tls --cert=tls/tls.crt --key=tls/tls.key
+          kubectl apply -f k8s/nginx-tls.yaml
+          kubectl rollout status deployment/wisecow-nginx --timeout=180s
+      - name: Test deployment and monitoring scripts
+        run: |
+          bash -n scripts/system_health.sh scripts/application_health.sh
+          CPU_WARNING=0 RAM_WARNING=0 DISK_WARNING=0 INTERVAL=1 bash scripts/system_health.sh
+          grep -E 'WARNING: CPU|CRITICAL: CPU' server_health.log
+          grep 'WARNING: RAM' server_health.log
+          grep 'WARNING: root disk' server_health.log
+          kubectl port-forward svc/wisecow-service 18080:4499 >/tmp/wisecow-http.log 2>&1 &
+          kubectl port-forward svc/wisecow-https 18443:443 >/tmp/wisecow-https.log 2>&1 &
+          trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+          sleep 5
+          bash scripts/application_health.sh http://localhost:18080/
+          CA_CERT=tls/tls.crt bash scripts/application_health.sh https://localhost:18443/
+          if bash scripts/application_health.sh http://127.0.0.1:1/; then
+            echo "Expected DOWN status"; exit 1
+          fi
+          grep 'DOWN:' application_health.log
